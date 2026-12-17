@@ -18,7 +18,7 @@ using StructArrays: StructArray
 using ..CrowdPhot: correlate, image_name, _iso_time, _calendar_mjd, _datetime, _tai_mjd, _tai_to_utc, _calibrate_nodes
 import ..CrowdPhot.PSF
 using ..CrowdPhot.PSF: ImagePSF, GriddedPSFModel
-using ..CrowdPhot.Joint: TanGrid, grid_to_world, world_to_grid
+using ..CrowdPhot.Joint: TanGrid, grid_to_world, world_to_grid, PIXEL_FLAGS
 using ..CrowdPhot.Sky: sky_map
 
 export DQ_FLAGS, dq_mask_value, parse_dq_mask, load_l2, load_area, crds_gridded_epsf, crds_extended_epsf, crds_epsf_orientation, is_crds_epsf,

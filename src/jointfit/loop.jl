@@ -291,7 +291,7 @@ function _sep_hit(ix, u, v)
     return false
 end
 
-# A frame pixel's no-deblend state: bit 1 if any image covering it flags it (`no_deblend`), bit 2 if it is masked
+# A frame pixel's no-deblend state: bit 1 if any image covering it flags it (`PIXEL_FLAGS.no_deblend`), bit 2 if it is masked
 # (weight 0) in more than half of them, as in `masked_majority_kernel!`.
 @kernel function no_deblend_kernel!(out, @Const(w), @Const(nd), d, ny, E)
     t = @index(Global)
@@ -334,9 +334,9 @@ a pixel two cores reach is the first's), and `near`, a `BitMatrix` of the pixels
 flagged pixel.  `nothing` when no image has a mask.
 """
 function no_deblend_regions(sc::JointScene, images, o::JointLoopOptions)
-    any(im -> im.no_deblend !== nothing, images) || return nothing
+    any(im -> im.flags !== nothing, images) || return nothing
     be = sc.backend; ny, nx = sc.frame.ny, sc.frame.nx
-    nd = _flat(be, UInt8, im -> im.no_deblend === nothing ? zeros(UInt8, size(im.data)) : im.no_deblend, images)
+    nd = _flat(be, UInt8, im -> im.flags === nothing ? zeros(UInt8, size(im.data)) : im.flags .& PIXEL_FLAGS.no_deblend, images)
     m = KA.zeros(be, UInt8, ny * nx)
     launch!(no_deblend_kernel!, be, ny * nx, m, sc.weight, nd, sc.dev, Int32(ny), Int32(nimages(sc)))
     h = Array(m); foreach(KA.unsafe_free!, (m, nd))

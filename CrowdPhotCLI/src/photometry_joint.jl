@@ -200,7 +200,7 @@ function joint_image(ctx, entry, cal; wings::Bool = false)
     calibrate && (psf = CrowdPhot.calibrate_psf(psf, img; loader = Symbol(loader)).psf)
     to_sky = haskey(cal, "map") ? corrected_to_sky(read_astrometry(joinpath(rd, cal["map"])).map, img.to_sky) : img.to_sky
     ji = CrowdPhot.Joint.JointImage(img.data, img.weight, psf, to_sky; band = img.band, flux_scale = img.flux_scale * cal["flux_scale"], img.epoch,
-                                    wings = ext, no_deblend = get(img, :no_deblend, nothing))  # EFS: likewise
+                                    wings = ext, flags = get(img, :flags, nothing))
     zs = get(img, :zeropoint_source, nothing)
     haskey(refs, "abvegaoffset") && (zs = "the AB-Vega offset of $(basename(refs["abvegaoffset"]))")
     return ji, (; band = img.band, flux_unit = img.flux_unit, mag_system = img.mag_system, zeropoint = img.zeropoint, zeropoint_source = zs)

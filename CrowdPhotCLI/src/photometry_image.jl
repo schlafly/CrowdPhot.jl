@@ -642,10 +642,7 @@ function image_stage_run(ctx, u, dir)
           CrowdPhot.Roman.crds_extended_epsf(refs["epsf"]; psf_subtype = p.ipc ? "psf" : "psf_noipc", pixel_integration = Symbol(p.pixel_integration),
                                              extended_orientation = get(p.extended_orientation, basename(refs["epsf"]), :auto)) : nothing
     ji = CrowdPhot.Joint.JointImage(img.data, img.weight, psf, img.to_sky; band = img.band, img.flux_scale, img.epoch, wings = ext,
-                                        no_deblend = get(img, :no_deblend, nothing))
-					# EFS: in my head this was going to be a byte dq / flags or something,
-					# and no_deblend would be one of those flags, whereas this looks more specific.
-					# I feel like a new attribute on JointImage should be more generic?
+                                        flags = get(img, :flags, nothing))
     frame = CrowdPhot.Joint.TanGrid([ji])
     dev = device!(ctx)
     o = s.options
@@ -675,7 +672,7 @@ function image_stage_run(ctx, u, dir)
               (haskey(boot, "heldout") ? "; held-out χ²/dof: " * join(("$k $(round(v; sigdigits = 3))" for (k, v) in sort!(collect(boot["heldout"]))), ", ") : "")
         psf = B.psf
         ji = CrowdPhot.Joint.JointImage(img.data, img.weight, psf, img.to_sky; band = img.band, img.flux_scale, img.epoch, wings = ext,
-                                        no_deblend = get(img, :no_deblend, nothing)) # EFS: likewise
+                                        flags = get(img, :flags, nothing))
     end
     # the loader's calibration of the PSF the fit starts from, for total fluxes (Roman's, WFC3/IR's; none for a generic
     # image), unless its table turns it off ([images.<loader>].total_fluxes = false: the PSF's own normalization)
@@ -686,7 +683,7 @@ function image_stage_run(ctx, u, dir)
     if pc !== nothing
         psf = cal.psf
         ji = CrowdPhot.Joint.JointImage(img.data, img.weight, psf, img.to_sky; band = img.band, img.flux_scale, img.epoch, wings = ext,
-                                        no_deblend = get(img, :no_deblend, nothing))  # EFS: likewise
+                                        flags = get(img, :flags, nothing))
         lo, hi = round.(extrema(pc.node_scale); digits = 4)
         @info "  PSF calibrated for total fluxes: each node scaled to $(round(pc.encircled_energy; digits = 4)) within $(round(pc.radius; digits = 4))\" on the sky, $(pc.table)'s " *
               "encircled energy there (by $lo to $hi)"

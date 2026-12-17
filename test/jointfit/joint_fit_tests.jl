@@ -580,7 +580,7 @@ end
     end
     psf = CircularGaussianPRF(y = 0, x = 0, fwhm = 2.0, flux = 1, bkg = 0)
     sky = affine_sky(frame, 0.0, [5.0, 5.0])
-    img = JointImage(zeros(50, 50), w, psf, sky; band = :A, no_deblend = nd)
+    img = JointImage(zeros(50, 50), w, psf, sky; band = :A, flags = nd)
     o = JointLoopOptions()
     r = J.no_deblend_regions(JointScene([img], frame), [img], o)
     # frame (u, v) = image (y, x) + (5, 5): the core about (20, 20), grown by no_deblend_grow = 3; the flagged disc
@@ -592,8 +592,8 @@ end
     # without masks, nothing; a cutout keeps its window of the mask
     plain = JointImage(zeros(50, 50), w, psf, sky; band = :A)
     @test J.no_deblend_regions(JointScene([plain], frame), [plain], o) === nothing
-    @test J.cutout(img, 11:40, 6:25).no_deblend == nd[11:40, 6:25] && J.cutout(plain, 11:40, 6:25).no_deblend === nothing
-    @test_throws "must be a UInt8 matrix" JointImage(zeros(50, 50), w, psf, sky; band = :A, no_deblend = falses(50, 50))
+    @test J.cutout(img, 11:40, 6:25).flags == nd[11:40, 6:25] && J.cutout(plain, 11:40, 6:25).flags === nothing
+    @test_throws "must be a UInt8 matrix" JointImage(zeros(50, 50), w, psf, sky; band = :A, flags = falses(50, 50))
 end
 
 @testset "detection banks are shared between images with identical inputs" begin

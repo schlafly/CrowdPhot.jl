@@ -483,7 +483,7 @@ function bootstrap_psf(images::AbstractVector{<:JointImage}, frame::TanGrid; siz
     # and the first catalog's fragments no longer veto candidates
     ch = ch1; t_detect2 = 0.0; t_choose2 = 0.0
     if redetect
-        imgs_r = [JointImage(im.data, im.weight, withwings(ch1.ref), im.to_sky; im.band, im.flux_scale, im.origin, im.epoch, im.no_deblend) for im in images]
+        imgs_r = [JointImage(im.data, im.weight, withwings(ch1.ref), im.to_sky; im.band, im.flux_scale, im.origin, im.epoch, im.flags) for im in images]
         o1r = _with(o1; fit = rfit)
         t_detect2 = @elapsed (Rr = fit_joint_multipass(imgs_r, frame; options = o1r, columns = (:compactness_core,), products = (:background,), backend, T))
         t_choose2 = @elapsed (ch = choose(Rr, " in the second detection pass"))
@@ -538,7 +538,7 @@ function bootstrap_psf(images::AbstractVector{<:JointImage}, frame::TanGrid; siz
     # the bilinear blend of its corner nodes (the GriddedPSFModel's own evaluation)
     refw = withwings(ref)
     ref2 = grid === nothing ? refw : GriddedPSFModel(fill(refw, length(grid[1])), grid[1], grid[2])
-    imgs2 = [JointImage(im.data, im.weight, ref2, im.to_sky; im.band, im.flux_scale, im.origin, im.epoch, im.no_deblend) for im in images]
+    imgs2 = [JointImage(im.data, im.weight, ref2, im.to_sky; im.band, im.flux_scale, im.origin, im.epoch, im.flags) for im in images]
     # with several images, the per-image position steps (:position_steps, in the forced table), for the maps' agreement
     multi = length(images) > 1
     t_build = @elapsed (R2 = fit_joint_multipass(imgs2, frame; options = o2, initial_catalog = ini, columns = multi ? (:position_steps,) : (), backend, T))
@@ -567,7 +567,7 @@ function bootstrap_psf(images::AbstractVector{<:JointImage}, frame::TanGrid; siz
     if check && nres == 0
         @warn "bootstrap_psf: no star was reserved (too few PSF stars), so check_constant was skipped"
     elseif check
-        imgs0 = [JointImage(im.data, im.weight, refw, im.to_sky; im.band, im.flux_scale, im.origin, im.epoch, im.no_deblend) for im in images]
+        imgs0 = [JointImage(im.data, im.weight, refw, im.to_sky; im.band, im.flux_scale, im.origin, im.epoch, im.flags) for im in images]
         # the constant path's priors, not the multi-node defaults (copilot's review)
         t_constant = @elapsed (R0 = fit_joint_multipass(imgs0, frame; options = _with(o2; psf_refine = refopts((;))), initial_catalog = ini, backend, T))
         sc_constant = _heldout_score(only(R0.psfs[1].psfs), images, sub, held_ents; r = f.fit_rad)
