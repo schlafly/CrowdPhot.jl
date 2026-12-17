@@ -16,6 +16,9 @@ Fitter settings, mirroring the single-image simultaneous fitter's keywords.
   errors: on simulated fields improves faint-star flux scatter by a few percent.
   Wall time on a full 8-band WFI detector with PSF refinement (Metal): 0.25 is 10% slower than 0.5.
 - `linearizations = 1`: Gauss-Newton linearizations per pass
+- `first_linearizations = 3`: at least this many in the multipass loop's first pass, whose sources all start from
+  their detection's seeds: one step left the brightest stars' fluxes far from converged (an 11.7 mag saturated star
+  in an LMC F213 image 40% low), and the residual of their wings became fragments in the next pass's detection
 - `cg_iterations = 10`: CG iterations per solve (fixed; no early stop)
 - `max_trials = 8`, `damping_init = 1e-3`, `damping_up = 10`, `damping_down = 10`, `damping_min = 1e-12`,
   `damping_max = 1e12`: damping schedule
@@ -54,6 +57,7 @@ Base.@kwdef struct JointFitOptions
     max_flux_step::Float64 = Inf
     stamp_budget::Int = 100_000_000
     grad_support::Symbol = :fit
+    first_linearizations::Int = 3
     # an integer model_rad (3, not only 3.0): Union{Symbol, Float64} has no conversion from Int
     JointFitOptions(fit_rad, model_rad, rest...) = new(fit_rad, model_rad isa Real ? Float64(model_rad) : model_rad, rest...)
 end
@@ -283,7 +287,7 @@ end
 """
     fit_pass(sc, θ, rt, o, λ; n_new = 0, work = LinearizeWork(sc), fixed = nothing) -> (; θ, damping, lin, stats)
 
-`o.linearizations` damped Gauss-Newton steps from `θ` with the single-image fitter's
+`linearizations` (by default `o.linearizations`) damped Gauss-Newton steps from `θ` with the single-image fitter's
 schedule: the damping `λ` floored at `damping_init` when `n_new` sources were just added, divided by
 `damping_down` on an accepted step, multiplied by `damping_up` on a rejected one, up to `max_trials` per
 linearization.  Trial costs use the linearization's anchors, model radii and cost support.
@@ -295,7 +299,7 @@ flux cap (`max_flux_step`).  `fixed`, a device vector nonzero for each source wh
 positions out of every linearization (`fix_positions!`), so they do not move.
 """
 function fit_pass(sc::JointScene{T}, θ::AbstractMatrix{T}, rt::RadiusTable, o::JointFitOptions, λ::Real;
-        n_new::Integer = 0, work::LinearizeWork = LinearizeWork(sc), fixed = nothing) where {T}
+        n_new::Integer = 0, work::LinearizeWork = LinearizeWork(sc), fixed = nothing, linearizations::Integer = o.linearizations) where {T}
     be = sc.backend; P, N = size(θ)
     n_new > 0 && (λ = max(λ, o.damping_init))
     cgw = CGWork(be, T, P * N, N)
@@ -303,7 +307,7 @@ function fit_pass(sc::JointScene{T}, θ::AbstractMatrix{T}, rt::RadiusTable, o::
     lin = nothing; n_trials = 0; n_accepted = 0; n_capped = 0; cost_start = NaN; cost = NaN
     t_lin = t_solve = t_trial = 0.0
     gain_first = gain_last = NaN
-    for l in 1:o.linearizations
+    for l in 1:linearizations
         # the previous linearization before its replacement is allocated; the trial's cost read has synchronized
         lin === nothing || free!(lin)
         # synchronize so t_lin holds linearize's kernels, not t_solve (cg!'s first reduction waits for them anyway)

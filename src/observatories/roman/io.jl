@@ -78,6 +78,8 @@ Read a Roman WFI Level 2 (calibrated rate) ASDF file and calibrate it for photom
   - `:st` is an error: Roman publishes no ST conversion, and CrowdPhot converts only with the observatory's own.
 - `apcorr`: the path of the CRDS `apcorr` reference file, the encircled energies [`calibrate_psf`](@ref) calibrates a
   PSF with for total fluxes; returned as it is.
+- `no_deblend_flags`: the [`DQ_FLAGS`](@ref) names that mark where detection should not deblend (the result's
+  `no_deblend`), such as `(:SATURATED,)`; by default none.  They mask nothing.
 - `var_poisson`: read the Poisson variance array.  With `false` it is not read, and the result's `var_poisson` is
   `nothing`, which saves reading and scaling a full array when it is not needed.
 
@@ -117,6 +119,8 @@ and the pixels:
 - `n_uniform`: with `ramp_weights = :uniform`, `(; n_jump, n_replaced, n_saturated)`: the JUMP_DET pixels and
   those of them that kept their optimal value, and the SATURATED pixels, which all keep it; otherwise `nothing`.
 - `apcorr`: the `apcorr` given, or `nothing`.
+- `no_deblend::Union{Nothing, Matrix{UInt8}}`: `1` where any of `no_deblend_flags` is set (the `no_deblend` of a
+  `JointImage`), or `nothing` without them.
 
 A file without a band (`meta.instrument.optical_element`) or a GWCS (`meta.wcs`) is an error, as every fit needs them;
 [`load_metadata`](@ref) reads such a file.  `detector` and `start_time` are `nothing`, and `epoch` `NaN`, when the file
@@ -131,7 +135,7 @@ lacks them (a synthetic file, say).
 function load_image(fname::AbstractString; dq_flags = DEFAULT_DQ_FLAGS, bad_pixels::Bool = false, ramp_weights::Symbol = :optimal,
                  uniform_jumps::Symbol = :clip, area::Union{Nothing, AbstractString, AbstractMatrix{<:Real}, Symbol} = :wcs, scale_err::Bool = true,
                  mag_system::Symbol = :ab, abvegaoffset::Union{Nothing, AbstractString} = nothing, apcorr::Union{Nothing, AbstractString} = nothing,
-                 var_poisson::Bool = true)
+                 var_poisson::Bool = true, no_deblend_flags = ())
     ramp_weights in (:optimal, :uniform) || throw(ArgumentError("ramp_weights must be :optimal or :uniform, got :$ramp_weights"))
     mag_system === :st && throw(ArgumentError("Roman publishes no conversion to ST magnitudes (they need each filter's pivot wavelength), so mag_system = :st is not supported; :ab or :vega"))
     mag_system in (:ab, :vega) || throw(ArgumentError("mag_system must be :ab or :vega, got :$mag_system"))
@@ -163,6 +167,7 @@ function load_image(fname::AbstractString; dq_flags = DEFAULT_DQ_FLAGS, bad_pixe
         n_uniform = (; u.n_jump, u.n_replaced, u.n_saturated)
     end
     dq = BitMatrix(parse_dq_mask(dq_raw; flags = dq_flags))
+    no_deblend = isempty(no_deblend_flags) ? nothing : UInt8.(parse_dq_mask(dq_raw; flags = no_deblend_flags))
     vp = var_poisson ? _plane(afr, "var_poisson", Float32) : nothing
     n_bad = nothing
     if bad_pixels
@@ -195,7 +200,7 @@ function load_image(fname::AbstractString; dq_flags = DEFAULT_DQ_FLAGS, bad_pixe
                                              mag_system === :vega ? ("nJy", "Vega", 31.4 - abvega_offset(abvegaoffset, md.band), 1 / (jy_per_unit * 1e9)) :
                                              ("nJy", "AB", 31.4, 1 / (jy_per_unit * 1e9))
     return merge(md, (; data = image_data, dq, err, var_poisson = vp, weight, flux_unit, mag_system = msys, zeropoint, flux_scale, jy_per_unit, n_bad,
-                      n_uniform, apcorr))   # the metadata, and the pixels
+                      n_uniform, apcorr, no_deblend))   # the metadata, and the pixels
 end
 
 # Array `k` of the file's tree in (y, x) order as a Matrix{T}, written once: permutedims! transposes the block's view

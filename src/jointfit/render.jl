@@ -105,9 +105,29 @@ struct RenderSqOp{TH, D}
 end
 Adapt.@adapt_structure RenderSqOp
 
-const RenderOps = Union{RenderOp, RenderSqOp}
-_stamp_value(::RenderOp, f, p) = f * p
-_stamp_value(::RenderSqOp, f, p) = (f * p)^2
+"""
+Add each source's wing model error squared, `(g(r) f P)²`: `g` is 0 within `r0` px of the source,
+rises linearly to `g1` at `r1` px and stays there.  The variance of the PSF's error in the wings,
+for detection (the core's error is the blend gate's).
+"""
+struct RenderWingVarOp{TH, D, T}
+    θ::TH
+    d::D
+    g1::T
+    r0::T
+    r1::T
+end
+Adapt.@adapt_structure RenderWingVarOp
+
+const RenderOps = Union{RenderOp, RenderSqOp, RenderWingVarOp}
+@inline _stamp_value(::RenderOp, f, p, gy, gx, y, x) = f * p
+@inline _stamp_value(::RenderSqOp, f, p, gy, gx, y, x) = (f * p)^2
+@inline function _stamp_value(op::RenderWingVarOp, f, p, gy, gx, y, x)
+    T = typeof(op.g1)
+    r = hypot(T(gy) - T(y), T(gx) - T(x))
+    g = op.g1 * clamp((r - op.r0) / (op.r1 - op.r0), zero(T), one(T))
+    return (g * f * p)^2
+end
 
 @inline box_radius(::RenderOps, mR, s, e) = mR[s, e]
 
@@ -121,7 +141,7 @@ end
 # The CPU row kernel's per-pixel add (the GPU render is `render_tiles!`).
 @inline function box_pixel!(op::RenderOps, out, c, q, gy, gx)
     y, x, f, pc = c
-    @inbounds out[q] += _stamp_value(op, f, psf_value(op.d.psf, pc, gy, gx, y, x))
+    @inbounds out[q] += _stamp_value(op, f, psf_value(op.d.psf, pc, gy, gx, y, x), gy, gx, y, x)
     return nothing
 end
 
@@ -461,7 +481,7 @@ end
         while m <= S * S
             gy = a - R + (m - Int32(1)) % S; gx = b - R + (m - Int32(1)) ÷ S
             v = zero(eltype(stamp))
-            ((Int32(1) <= gy <= ny) & (Int32(1) <= gx <= nx)) && (v = _stamp_value(op, f, psf_value(d.psf, c, gy, gx, y, x)))
+            ((Int32(1) <= gy <= ny) & (Int32(1) <= gx <= nx)) && (v = _stamp_value(op, f, psf_value(d.psf, c, gy, gx, y, x), gy, gx, y, x))
             stamp[o + m] = v
             m += Int32(RENDER_G)
         end

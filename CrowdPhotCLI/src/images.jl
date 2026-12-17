@@ -84,7 +84,7 @@ end
 
 # ---- the loaders' options ----
 
-const ROMAN_LOADER_KEYS = ("dq_flags", "bad_pixels", "ramp_weights", "area", "scale_err", "crds_context", "mag_system", "total_fluxes")
+const ROMAN_LOADER_KEYS = ("dq_flags", "no_deblend_flags", "bad_pixels", "ramp_weights", "area", "scale_err", "crds_context", "mag_system", "total_fluxes")
 const WFC3IR_LOADER_KEYS = ("dq_flags", "mag_system", "reference_set", "total_fluxes")
 const GENERIC_LOADER_KEYS = ("science", "band_key", "time_key", "start_time_key", "exposure_time_key", "saturate_key", "zeropoint", "bad_pixels",
                              "errors")
@@ -115,6 +115,9 @@ function roman_loader_settings(cfg::Config)
     dq = setting(t, tn, "dq_flags", Vector{String}; default = [String(f) for f in CrowdPhot.Roman.DEFAULT_DQ_FLAGS])
     bad = setdiff(Symbol.(dq), keys(CrowdPhot.Roman.DQ_FLAGS))
     isempty(bad) || cli_error("[images.roman].dq_flags: unknown flag$(length(bad) > 1 ? "s" : "") $(join(repr.(String.(bad)), ", ")); valid: $(join(sort!(String.(collect(keys(CrowdPhot.Roman.DQ_FLAGS)))), ", "))")
+    nd = setting(t, tn, "no_deblend_flags", Vector{String}; default = String[])
+    bad = setdiff(Symbol.(nd), keys(CrowdPhot.Roman.DQ_FLAGS))
+    isempty(bad) || cli_error("[images.roman].no_deblend_flags: unknown flag$(length(bad) > 1 ? "s" : "") $(join(repr.(String.(bad)), ", ")); valid: $(join(sort!(String.(collect(keys(CrowdPhot.Roman.DQ_FLAGS)))), ", "))")
     ramp = setting(t, tn, "ramp_weights", String; default = "optimal")
     ramp in ("optimal", "uniform") || cli_error("[images.roman].ramp_weights must be \"optimal\" or \"uniform\", not $(repr(ramp))")
     area = setting(t, tn, "area", String; default = "wcs")
@@ -129,8 +132,11 @@ function roman_loader_settings(cfg::Config)
     s = (; dq_flags = dq, bad_pixels = setting(t, tn, "bad_pixels", Bool; default = false), ramp_weights = ramp, area,
          scale_err = setting(t, tn, "scale_err", Bool; default = true), crds_context = context, mag_system,
          total_fluxes = setting(t, tn, "total_fluxes", Bool; default = true))
-    # recorded as the context resolved, so that a date and the context it names are the same options
-    return merge(s, (; crds_context_requested = requested)), Dict{String, Any}(string(k) => v for (k, v) in pairs(s))
+    # recorded as the context resolved, so that a date and the context it names are the same options; no_deblend_flags
+    # only when given, so that the records of runs without them are unchanged
+    rec = Dict{String, Any}(string(k) => v for (k, v) in pairs(s))
+    isempty(nd) || (rec["no_deblend_flags"] = nd)
+    return merge(s, (; crds_context_requested = requested, no_deblend_flags = nd)), rec
 end
 
 # `[images.wfc3ir]`, as the WFC3/IR loader's keywords and as recorded.  `reference_set` is recorded as the set it
@@ -310,7 +316,8 @@ load_roman_image(r, path, refs) =
     CrowdPhot.load_image(path; loader = :roman, roman = (; dq_flags = Tuple(Symbol.(r.dq_flags)), r.bad_pixels, ramp_weights = Symbol(r.ramp_weights),
                                                          area = r.area == "crds" ? refs["area"] : :wcs, r.scale_err, mag_system = Symbol(r.mag_system),
                                                          abvegaoffset = get(refs, "abvegaoffset", nothing), apcorr = get(refs, "apcorr", nothing),
-                                                         var_poisson = false))      # no stage uses it
+                                                         var_poisson = false,       # no stage uses it
+                                                         no_deblend_flags = Tuple(Symbol.(r.no_deblend_flags))))
 
 "The WFC3/IR image at `path`, loaded with the options `w` (`wfc3ir_loader_settings`)."
 load_wfc3ir_image(w, path) =

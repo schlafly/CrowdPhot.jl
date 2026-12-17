@@ -568,6 +568,34 @@ end
     @test isempty(J.masked_cores(JointScene([JointImage(zeros(50, 50), ones(50, 50), psf, affine_sky(frame, 0.0, [5.0, 5.0]); band = :A)], frame)))
 end
 
+@testset "no-deblend regions" begin
+    # one image: a disc masked (a saturated core) inside a larger flagged disc (its SATURATED ring), and a flagged disc
+    # that is not masked (a partly saturated star)
+    frame = TanGrid(80.0, -69.0, 0.11, 60, 60)
+    w = ones(50, 50); nd = zeros(UInt8, 50, 50)
+    for i in 1:50, j in 1:50
+        hypot(i - 15, j - 15) <= 3 && (w[i, j] = 0)
+        hypot(i - 15, j - 15) <= 5 && (nd[i, j] = 1)
+        hypot(i - 35, j - 30) <= 1 && (nd[i, j] = 1)
+    end
+    psf = CircularGaussianPRF(y = 0, x = 0, fwhm = 2.0, flux = 1, bkg = 0)
+    sky = affine_sky(frame, 0.0, [5.0, 5.0])
+    img = JointImage(zeros(50, 50), w, psf, sky; band = :A, no_deblend = nd)
+    o = JointLoopOptions()
+    r = J.no_deblend_regions(JointScene([img], frame), [img], o)
+    # frame (u, v) = image (y, x) + (5, 5): the core about (20, 20), grown by no_deblend_grow = 3; the flagged disc
+    # about (40, 35) is no core, but is within no_deblend_blend_grow = 1 px of a flagged pixel, as the core's ring is
+    @test r.n_cores == 1
+    @test J._region_at(r, 20.0, 20.0) == 1 && J._region_at(r, 26.0, 20.0) == 1 && J._region_at(r, 27.0, 20.0) == 0
+    @test J._region_at(r, 40.0, 35.0) == 0
+    @test J._near_at(r, 40.0, 37.0) && !J._near_at(r, 40.0, 38.0) && J._near_at(r, 26.0, 20.0) && !J._near_at(r, 27.0, 20.0)
+    # without masks, nothing; a cutout keeps its window of the mask
+    plain = JointImage(zeros(50, 50), w, psf, sky; band = :A)
+    @test J.no_deblend_regions(JointScene([plain], frame), [plain], o) === nothing
+    @test J.cutout(img, 11:40, 6:25).no_deblend == nd[11:40, 6:25] && J.cutout(plain, 11:40, 6:25).no_deblend === nothing
+    @test_throws "must be a UInt8 matrix" JointImage(zeros(50, 50), w, psf, sky; band = :A, no_deblend = falses(50, 50))
+end
+
 @testset "detection banks are shared between images with identical inputs" begin
     frame = TanGrid(80.0, -69.0, 0.11, 120, 120)
     g(f) = GriddedPSFModel([gauss_node(f), gauss_node(f + 0.2), gauss_node(f + 0.1), gauss_node(f + 0.4)], [0.0, 0.0, 80.0, 80.0], [0.0, 80.0, 0.0, 80.0])

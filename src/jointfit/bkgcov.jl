@@ -778,7 +778,7 @@ function _bkgcov!(θh, Σ, st, lin, θd, o)
     t_est = @elapsed begin
         t_prepare = @elapsed begin
         # the residual raw - bkg - model (work.model holds the model at θh after the final linearization)
-        launch!(post_background_kernel!, be, length(sc.data), st.det_data, st.det_iv, sc.data, st.bkg, st.work.model, st.rms, sc.weight)
+        launch!(post_background_kernel!, be, length(sc.data), st.det_data, st.det_iv, sc.data, st.bkg, st.work.model, st.rms, sc.weight, nothing)
         d = is_cpu(be) ? sc.dev : Adapt.adapt(Array, sc.dev)
         wh = _host(sc.weight); rh = _host(st.det_data)
         fill!(st.tmp, zero(T)); box_apply!(RenderSqOp(θd, sc.dev), st.tmp, sc, lin.fp); m2 = _host(st.tmp)

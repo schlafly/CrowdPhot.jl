@@ -16,6 +16,7 @@ The loader's options are the `[images.roman]` table:
 | Key | Default | Meaning |
 |:--|:--|:--|
 | `dq_flags` | the loader's | the DQ bit names that mask a pixel |
+| `no_deblend_flags` | `[]` | the DQ bit names, such as `["SATURATED"]`, that mark where detection should not split a star into several sources: a saturated core (flagged and masked) holds one source, and new peaks within 1 px of a flagged pixel face a higher blend threshold (`[loop]`'s `no_deblend_*`). They mask nothing |
 | `bad_pixels` | `false` | also mask defects the DQ does not flag (heuristics) |
 | `ramp_weights` | `"optimal"` | `"optimal"`: the file's data; `"uniform"`: the uniformly weighted ramp fit (below) |
 | `area` | `"wcs"` | the pixel area map: `"wcs"` computes it from the file's GWCS (each pixel's solid angle over the file's nominal pixel area); `"crds"` takes the CRDS area reference file, rescaled to the file's nominal pixel area |

@@ -1,5 +1,6 @@
 """
-    JointImage(data, weight, psf, to_sky; band, flux_scale = 1, origin = (0, 0), epoch = NaN, wings = nothing)
+    JointImage(data, weight, psf, to_sky; band, flux_scale = 1, origin = (0, 0), epoch = NaN, wings = nothing,
+               no_deblend = nothing)
 
 One exposure (or a window of one, a cutout) of a joint fit, on the host.
 
@@ -25,8 +26,11 @@ One exposure (or a window of one, a cutout) of a joint fit, on the host.
   frame, such as the one [`graft_psf`](@ref CrowdPhot.PSF.graft_psf) grafts on), or `nothing`.  The fit never renders
   it: only the catalog's optional `:spike_ratio` statistic uses it, and `psf` must then be an `ImagePSF` or a
   `GriddedPSFModel` of them.
+- `no_deblend`: a `UInt8` matrix of `data`'s size, nonzero where detection should not split light into several
+  sources (a loader's `no_deblend_flags`, such as Roman's SATURATED), or `nothing`.  Detection's no-deblend regions
+  (`JointLoopOptions`' `no_deblend_grow`) are made from it, the images ORed on the fit's frame.
 """
-struct JointImage{M <: AbstractMatrix, W <: AbstractMatrix, P, F, G}
+struct JointImage{M <: AbstractMatrix, W <: AbstractMatrix, P, F, G, D}
     data::M
     weight::W
     psf::P
@@ -36,11 +40,14 @@ struct JointImage{M <: AbstractMatrix, W <: AbstractMatrix, P, F, G}
     origin::NTuple{2, Int}
     epoch::Float64
     wings::G
+    no_deblend::D
 end
 
 function JointImage(data::AbstractMatrix, weight::AbstractMatrix, psf, to_sky; band, flux_scale::Real = 1, origin = (0, 0), epoch::Real = NaN,
-        wings = nothing)
+        wings = nothing, no_deblend = nothing)
     Base.require_one_based_indexing(data, weight)
+    no_deblend === nothing || (size(no_deblend) == size(data) && eltype(no_deblend) == UInt8) ||
+        throw(ArgumentError("`no_deblend` must be a UInt8 matrix of `data`'s size $(size(data)), or nothing"))
     size(data) == size(weight) || throw(DimensionMismatch("`data` and `weight` sizes differ: $(size(data)) vs $(size(weight))"))
     flux_scale > 0 || throw(ArgumentError("`flux_scale` must be positive"))
     (isnan(epoch) || isfinite(epoch)) || throw(ArgumentError("`epoch` must be finite, or NaN when unknown, got $epoch"))
@@ -48,7 +55,8 @@ function JointImage(data::AbstractMatrix, weight::AbstractMatrix, psf, to_sky; b
     wings === nothing || wings isa ImagePSF || throw(ArgumentError("`wings` must be an ImagePSF (one table) or nothing, got $(typeof(wings))"))
     wings === nothing || psf isa ImagePSF || psf isa GriddedPSFModel{<:Any, <:ImagePSF} ||
         throw(ArgumentError("`wings` needs a tabulated `psf` (an ImagePSF or a GriddedPSFModel of them), got $(typeof(psf))"))
-    return JointImage(data, weight, psf, to_sky, Symbol(band), Float64(flux_scale), NTuple{2, Int}(Tuple(origin)), Float64(epoch), wings)
+    return JointImage(data, weight, psf, to_sky, Symbol(band), Float64(flux_scale), NTuple{2, Int}(Tuple(origin)), Float64(epoch), wings,
+                      no_deblend)
 end
 
 """
@@ -63,6 +71,7 @@ function cutout(im::JointImage, rows::AbstractUnitRange{<:Integer}, cols::Abstra
     (!isempty(rows) && !isempty(cols) && issubset(rows, axes(im.data, 1)) && issubset(cols, axes(im.data, 2))) ||
         throw(ArgumentError("cutout rows $rows, cols $cols must be non-empty and within the image's axes $(axes(im.data))"))
     return JointImage(im.data[rows, cols], im.weight[rows, cols], im.psf, im.to_sky; im.band, im.flux_scale, im.epoch, im.wings,
+                      no_deblend = im.no_deblend === nothing ? nothing : im.no_deblend[rows, cols],
                       origin = im.origin .+ (first(rows) - 1, first(cols) - 1))
 end
 

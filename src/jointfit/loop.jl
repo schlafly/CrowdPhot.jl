@@ -34,6 +34,19 @@
   masked in every image (a saturated core) is judged with those images weighted equally, against
   the model rendered there, so that a fitted star's core admits no fragments of it; gated peaks
   are not logged as discarded.  Helps prevent spurious detections in the wings of bright stars.
+- `no_deblend_grow = 3.0` (frame px): where the images carry `no_deblend` masks (`JointImage`), ORed on the frame.
+  A no-deblend core is a connected area of frame pixels both flagged and masked (`masked_cores`: a saturated star's
+  core); grown by `no_deblend_grow`, it holds at most one source, in every pass: a new peak in it is dropped if the
+  catalog has a source there or a more significant peak was kept in it.  The ring around a saturated core saturated
+  later in the ramp and carries values from few reads, and the next pixels out are brighter than one PSF predicts for
+  so bright a star: their residuals otherwise become fragments of the star.  Within `no_deblend_blend_grow = 1.0`
+  frame px of any flagged pixel (a partly saturated core, whose pixels near full well a single PSF fits less well),
+  the blend gate's threshold is at least `no_deblend_blend_threshold = 2.0` (`0` changes nothing).  Without masks,
+  nothing changes
+- `wing_model_error = nothing` (off): the PSF's error in every source's wings, as a fraction of its model, for
+  detection only: the detection variance gains each source's `(g(r) f P)²`, `g` 0 within `wing_error_r0 = 5` px of
+  the source and rising linearly to `wing_model_error` at `wing_error_r1 = 10` px (beyond, constant).  The core's
+  error is the blend gate's; a peak in a bright star's spikes then needs that much more significance
 - `band_weights = Dict()`: detection weights per band (missing bands weigh 1)
 - `min_separation = 1.0` (frame px): new peaks within this of a catalog or discarded source are dropped
   (discarded: pruned in a pass after the first, whose background still holds the stars' light);
@@ -120,6 +133,12 @@ Base.@kwdef struct JointLoopOptions
     detect::Bool = true
     initial_prune::Bool = true
     initial_fixed_positions::Bool = false
+    no_deblend_grow::Float64 = 3.0
+    no_deblend_blend_threshold::Float64 = 2.0
+    no_deblend_blend_grow::Float64 = 1.0
+    wing_model_error::Union{Nothing, Float64} = nothing
+    wing_error_r0::Float64 = 5.0
+    wing_error_r1::Float64 = 10.0
     # the background options are checked, and resolved, when the options are made
     function JointLoopOptions(args...)
         i = Base.fieldindex(JointLoopOptions, :background)
@@ -185,13 +204,14 @@ end
 
 # detection residual raw - bkg - model and detection inverse variance 1 / rms² (zero where the
 # rms or the fit weight is unusable)
-@kernel function post_background_kernel!(det, div, @Const(raw), @Const(bkg), @Const(model), @Const(rms), @Const(w))
+@kernel function post_background_kernel!(det, div, @Const(raw), @Const(bkg), @Const(model), @Const(rms), @Const(w), wv)
     i = @index(Global)
     T = eltype(det)
     @inbounds begin
         det[i] = (raw[i] - bkg[i]) - model[i]
         r = rms[i]; wi = w[i]
-        div[i] = ifelse(isfinite(r) & (r > 0) & isfinite(wi) & (wi > 0), inv(r * r), zero(T))
+        v = wv === nothing ? zero(T) : wv[i]
+        div[i] = ifelse(isfinite(r) & (r > 0) & isfinite(wi) & (wi > 0), inv(r * r + v), zero(T))
     end
 end
 
@@ -236,7 +256,16 @@ function _backgrounds!(st, θ, pass, o::JointLoopOptions)
         end
         copyto!(st.bkg, reduce(vcat, vec.(bk))); copyto!(st.rms, reduce(vcat, vec.(rm)))
     end
-    launch!(post_background_kernel!, sc.backend, length(model), st.det_data, st.det_iv, sc.data, st.bkg, model, st.rms, sc.weight)
+    # the wings' model error, for detection only: each source's (g(r) f P)², 0 in its core
+    wv = nothing
+    if o.wing_model_error !== nothing && size(θ, 2) > 0
+        wv = similar(model); fill!(wv, zero(T))
+        fp = footprint(sc, θ, st.rt)
+        box_apply!(RenderWingVarOp(θ, sc.dev, T(o.wing_model_error), T(o.wing_error_r0), T(o.wing_error_r1)), wv, sc, fp)
+        KA.synchronize(sc.backend); foreach(KA.unsafe_free!, (fp.ay, fp.ax, fp.mR))
+    end
+    launch!(post_background_kernel!, sc.backend, length(model), st.det_data, st.det_iv, sc.data, st.bkg, model, st.rms, sc.weight, wv)
+    wv === nothing || (KA.synchronize(sc.backend); KA.unsafe_free!(wv))
     return nothing
 end
 
@@ -260,6 +289,89 @@ function _sep_hit(ix, u, v)
     end
     return false
 end
+
+# A frame pixel's no-deblend state: bit 1 if any image covering it flags it (`no_deblend`), bit 2 if it is masked
+# (weight 0) in more than half of them, as in `masked_majority_kernel!`.
+@kernel function no_deblend_kernel!(out, @Const(w), @Const(nd), d, ny, E)
+    t = @index(Global)
+    T = eltype(d.ip)
+    u = T((t - 1) % ny + 1); v = T((t - 1) ÷ ny + 1)
+    cov = Int32(0); msk = Int32(0); flag = false
+    @inbounds for e in Int32(1):E
+        ok, y, x = source_pixel(d, e, u, v)
+        ok || continue
+        ne = d.dims[1, e]
+        py = unsafe_trunc(Int32, round(y)); px = unsafe_trunc(Int32, round(x))
+        ((1 <= py <= ne) & (1 <= px <= d.dims[2, e])) || continue
+        p = d.dims[3, e] + py + (px - 1) * ne
+        cov += Int32(1)
+        w[p] > 0 || (msk += Int32(1))
+        flag |= nd[p] != 0
+    end
+    @inbounds out[t] = UInt8(flag) | (UInt8(Int32(2) * msk > cov) << 1)
+end
+
+# Every pixel within `m` of a pixel of `pix` (frame pixels), as `f(u, v)` calls; a pixel whose 4 neighbors are all in
+# `pix` adds nothing its neighbors do not
+function _grow_each(f, pix::Set{NTuple{2, Int}}, m, ny, nx)
+    R = floor(Int, m); disc = [(a, b) for a in -R:R, b in -R:R if a^2 + b^2 <= m^2]
+    for p in pix
+        all(q -> q in pix, ((p[1] + 1, p[2]), (p[1] - 1, p[2]), (p[1], p[2] + 1), (p[1], p[2] - 1))) && continue
+        for (a, b) in disc
+            u, v = p[1] + a, p[2] + b
+            (1 <= u <= ny && 1 <= v <= nx) && f(u, v)
+        end
+    end
+end
+
+"""
+    no_deblend_regions(sc, images, o) -> NamedTuple or nothing
+
+The no-deblend regions of the images' `no_deblend` masks on the scene's frame (`JointLoopOptions`' `no_deblend_*`):
+`region`, a `Dict` from frame pixel `(u, v)` to its region (the cores grown by `no_deblend_grow`, numbered from 1;
+a pixel two cores reach is the first's), and `near`, a `BitMatrix` of the pixels within `no_deblend_blend_grow` of a
+flagged pixel.  `nothing` when no image has a mask.
+"""
+function no_deblend_regions(sc::JointScene, images, o::JointLoopOptions)
+    any(im -> im.no_deblend !== nothing, images) || return nothing
+    be = sc.backend; ny, nx = sc.frame.ny, sc.frame.nx
+    nd = _flat(be, UInt8, im -> im.no_deblend === nothing ? zeros(UInt8, size(im.data)) : im.no_deblend, images)
+    m = KA.zeros(be, UInt8, ny * nx)
+    launch!(no_deblend_kernel!, be, ny * nx, m, sc.weight, nd, sc.dev, Int32(ny), Int32(nimages(sc)))
+    h = Array(m); foreach(KA.unsafe_free!, (m, nd))
+    fpix = Set{NTuple{2, Int}}(); cpix = Set{NTuple{2, Int}}()
+    for i in findall(!iszero, h)
+        p = ((i - 1) % ny + 1, (i - 1) ÷ ny + 1)
+        h[i] & 0x01 == 0 && continue                # masked only
+        push!(fpix, p); h[i] == 0x03 && push!(cpix, p)
+    end
+    # the cores: connected (8-neighbors) flagged and masked pixels
+    core = Dict{NTuple{2, Int}, Int32}(); n = Int32(0)
+    for p in cpix
+        haskey(core, p) && continue
+        n += Int32(1); core[p] = n; queue = [p]
+        while !isempty(queue)
+            q = pop!(queue)
+            for a in -1:1, b in -1:1
+                r = (q[1] + a, q[2] + b)
+                (r in cpix && !haskey(core, r)) || continue
+                core[r] = n; push!(queue, r)
+            end
+        end
+    end
+    byc = Dict{Int32, Set{NTuple{2, Int}}}()
+    for (p, c) in core; push!(get!(() -> Set{NTuple{2, Int}}(), byc, c), p); end
+    region = Dict{NTuple{2, Int}, Int32}()
+    for c in Int32(1):n
+        _grow_each((u, v) -> get!(region, (u, v), c), byc[c], o.no_deblend_grow, ny, nx)
+    end
+    near = falses(ny, nx)
+    _grow_each((u, v) -> (near[u, v] = true), fpix, o.no_deblend_blend_grow, ny, nx)
+    return (; region, near, n_cores = Int(n), n_flagged = length(fpix))
+end
+
+_region_at(nd, u, v) = get(nd.region, (round(Int, u), round(Int, v)), Int32(0))
+_near_at(nd, u, v) = (a = round(Int, u); b = round(Int, v); checkbounds(Bool, nd.near, a, b) && nd.near[a, b])
 
 "Joint detection on the pass's residuals: new (u, v) and per-band seed fluxes after the gate and dedup."
 function _detect_new(st, θh, disc, o::JointLoopOptions, pass)
@@ -285,7 +397,10 @@ function _detect_new(st, θh, disc, o::JointLoopOptions, pass)
         jpd = joint_point(jds, sc, st.det_data, st.det_iv, uv); seed = jpd[4:3 + B, :]
         btd = blend_terms(jd, sc, st.work.model, st.det_iv, uv, seed); bt = Array(btd)
         # a peak no image covers is not gated (a pixel masked in every image that covers it is: blend_terms)
-        keep = [bt[3, i] == 0 || bt[1, i] > thr * bt[2, i] for i in axes(bt, 2)]
+        nd = st.nd
+        thr_at(i) = nd === nothing || !_near_at(nd, (pk.y[i] - 0.5) / K + 0.5, (pk.x[i] - 0.5) / K + 0.5) ? thr :
+                    max(thr, o.no_deblend_blend_threshold)
+        keep = [bt[3, i] == 0 || bt[1, i] > thr_at(i) * bt[2, i] for i in axes(bt, 2)]
         n_blend = count(!, keep)
         pk = map(x -> x[keep], pk)
         gate_flux = Array(seed)[:, keep]
@@ -295,6 +410,20 @@ function _detect_new(st, θh, disc, o::JointLoopOptions, pass)
     # the blend gate judges a core's peaks against the model, which then holds its star
     if pass == 1 && st.cores !== nothing && !isempty(pk.y)
         keep = one_per_core([core_of(st.cores, (pk.y[i] - 0.5) / K + 0.5, (pk.x[i] - 0.5) / K + 0.5) for i in eachindex(pk.y)])
+        n_gated += count(!, keep)
+        pk = map(x -> x[keep], pk)
+        gate_flux === nothing || (gate_flux = gate_flux[:, keep])
+    end
+    # in every pass, one source per no-deblend region: none if the catalog has one there, else the most significant
+    # peak (find_peaks' order)
+    if st.nd !== nothing && !isempty(st.nd.region) && !isempty(pk.y)
+        held = Set{Int32}(_region_at(st.nd, θh[1, s], θh[2, s]) for s in axes(θh, 2))
+        keep = trues(length(pk.y))
+        for i in eachindex(pk.y)
+            r = _region_at(st.nd, (pk.y[i] - 0.5) / K + 0.5, (pk.x[i] - 0.5) / K + 0.5)
+            r == 0 && continue
+            r in held ? (keep[i] = false) : push!(held, r)
+        end
         n_gated += count(!, keep)
         pk = map(x -> x[keep], pk)
         gate_flux === nothing || (gate_flux = gate_flux[:, keep])
@@ -582,9 +711,11 @@ function fit_joint_multipass(images::AbstractVector{<:JointImage}, frame::TanGri
         ivs = [median(filter(w -> isfinite(w) && w > 0, vec(im.weight))) for im in images]
         tmpl = o.gate > 0 ? wing_template(jd, sc, ivs; data = det_data, iv = det_iv) : nothing
         cores = tmpl === nothing ? nothing : masked_cores(sc)              # the wing gate's masked cores
+        nd = no_deblend_regions(sc, images, o)
+        nd === nothing || @info "  no-deblend masks: $(nd.n_flagged) frame pixels flagged, $(nd.n_cores) masked cores"
         # the scene's data stay the raw images; the fit subtracts each pass's background (work.bkg)
         bkg = KA.zeros(sc.backend, T, length(sc.data))
-        st = (; sc, images, rt, jd, tmpl, cores, work = LinearizeWork(sc; bkg), bset,
+        st = (; sc, images, rt, jd, tmpl, cores, nd, work = LinearizeWork(sc; bkg), bset,
                 bkg, rms = similar(sc.data), tmp = similar(sc.data), bmask = map!(w -> !(isfinite(w) && w > 0), KA.allocate(sc.backend, Bool, length(sc.weight)), sc.weight),
                 det_data, det_iv, psfs, offs, ivs)
         groups = o.psf_refine === nothing ? nothing : _refine_setup(sc, psfs, o.psf_refine, f.fit_rad)
@@ -644,7 +775,8 @@ function fit_joint_multipass(images::AbstractVector{<:JointImage}, frame::TanGri
         # the given sources are new to the first fit's damping floor, as a cold run's first detections are
         fx = fixpos ? to_device(backend, UInt8, irow .> 0) : nothing
         θd = to_device(backend, T, θh)
-        t_fit = @elapsed r = fit_pass(sc, θd, rt, f, λ; n_new = n_new + (pass == 1 ? n_given : 0), work = st.work, fixed = fx)
+        t_fit = @elapsed r = fit_pass(sc, θd, rt, f, λ; n_new = n_new + (pass == 1 ? n_given : 0), work = st.work, fixed = fx,
+                                         linearizations = pass == 1 ? max(f.linearizations, f.first_linearizations) : f.linearizations)
         mem_est = _memory_estimate(sc, size(r.θ, 2), size(r.lin.Ho, 3))
         θh = restore!(Float64.(Array(r.θ))); λ = r.damping
         hd = Array(r.lin.hdiag)
@@ -784,7 +916,7 @@ function _products(st, θh, products, coadd_options, product_eltype; rendered = 
     if !rendered
         θd = to_device(be, T, θh)
         size(θh, 2) > 0 ? render!(model, sc, θd, footprint(sc, θd, st.rt)) : fill!(model, zero(T))
-        launch!(post_background_kernel!, be, length(model), st.det_data, st.det_iv, sc.data, st.bkg, model, st.rms, sc.weight)
+        launch!(post_background_kernel!, be, length(model), st.det_data, st.det_iv, sc.data, st.bkg, model, st.rms, sc.weight, nothing)
     end
     host(x) = convert(Array{product_eltype}, Array(x))   # no copy when the fit's `T` is `product_eltype`
     per_image(x) = (h = host(x); [reshape(h[(sc.offsets[e] + 1):sc.offsets[e + 1]], sc.dims[e]) for e in 1:nimages(sc)])
@@ -877,7 +1009,7 @@ function _terminal_and_finalize(st, θh, born, λ, pass, o::JointLoopOptions, pr
         # fixed sources' position covariance is 0 (marginal_covariances leaves coordinates it omits NaN)
         fixed === nothing || for s in axes(θh, 2); fixed[s] && (Σ[1:2, :, s] .= 0; Σ[:, 1:2, s] .= 0); end
         # the residual raw - bkg - model at the final positions and fluxes: the statistics measure it, the products share it
-        launch!(post_background_kernel!, be, length(sc.data), st.det_data, st.det_iv, sc.data, st.bkg, st.work.model, st.rms, sc.weight)
+        launch!(post_background_kernel!, be, length(sc.data), st.det_data, st.det_iv, sc.data, st.bkg, st.work.model, st.rms, sc.weight, nothing)
         rendered = true
         σ = Float64.(marginal_errors(Σ)); uv_cov = Float64.(Σ[1, 2, :])
         nimg = Array(lin.nimg)
