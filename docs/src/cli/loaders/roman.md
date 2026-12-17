@@ -16,7 +16,8 @@ The loader's options are the `[images.roman]` table:
 | Key | Default | Meaning |
 |:--|:--|:--|
 | `dq_flags` | the loader's | the DQ bit names that mask a pixel |
-| `no_deblend_flags` | `[]` | the DQ bit names, such as `["SATURATED"]`, that mark where detection should not split a star into several sources: a saturated core (flagged and masked) holds one source, and new peaks within 1 px of a flagged pixel face a higher blend threshold (`[loop]`'s `no_deblend_*`). They mask nothing |
+| `no_deblend_flags` | `[]` | the DQ bit names, such as `["SATURATED"]`, that mark where detection should not split a star into several sources (`PIXEL_FLAGS.no_deblend`): a flagged and masked core (a fully saturated star's) holds one source, and new peaks on flagged pixels face a higher blend threshold (`[loop]`'s `no_deblend_core_grow` and `no_deblend_blend_threshold`). They mask nothing |
+| `no_deblend_grow` | `1.0` | how far (px, a disc) the no-deblend bit reaches past the pixels `no_deblend_flags` mark: a partly saturated star's fragments sit about a pixel past its saturated pixels |
 | `bad_pixels` | `false` | also mask defects the DQ does not flag (heuristics) |
 | `ramp_weights` | `"optimal"` | `"optimal"`: the file's data; `"uniform"`: the uniformly weighted ramp fit (below) |
 | `area` | `"wcs"` | the pixel area map: `"wcs"` computes it from the file's GWCS (each pixel's solid angle over the file's nominal pixel area); `"crds"` takes the CRDS area reference file, rescaled to the file's nominal pixel area |

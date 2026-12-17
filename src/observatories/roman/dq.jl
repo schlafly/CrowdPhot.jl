@@ -96,6 +96,22 @@ function parse_dq_mask(mask::AbstractMatrix{UInt32};
 end
 
 """
+    grow_mask(mask, r) -> BitMatrix
+
+`mask` grown by a disc of radius `r` pixels: every pixel within `r` of a true pixel (`r = 0` copies it).
+"""
+function grow_mask(mask::AbstractMatrix{Bool}, r::Real)
+    r >= 0 || throw(ArgumentError("grow_mask: r must be nonnegative, got $r"))
+    out = BitMatrix(mask); R = floor(Int, r); ny, nx = size(mask)
+    for a in -R:R, b in -R:R
+        ((a == 0 && b == 0) || a^2 + b^2 > r^2) && continue
+        @views out[max(1, 1 + a):min(ny, ny + a), max(1, 1 + b):min(nx, nx + b)] .|=
+            mask[max(1, 1 - a):min(ny, ny - a), max(1, 1 - b):min(nx, nx - b)]
+    end
+    return out
+end
+
+"""
     bad_pixel_mask(data, err, dq = nothing; flags = (:DO_NOT_USE, :NO_LIN_CORR, :HOT), k_cold = 10, k_hot = 10,
                    hot_exempt = (:SATURATED, :JUMP_DET)) -> NamedTuple
 

@@ -34,16 +34,16 @@
   masked in every image (a saturated core) is judged with those images weighted equally, against
   the model rendered there, so that a fitted star's core admits no fragments of it; gated peaks
   are not logged as discarded.  Helps prevent spurious detections in the wings of bright stars.
-- `no_deblend_grow = 3.0` (frame px): Regions of images which are flagged no_deblend and which
-  also have no weight are treated specially; these are usually fully saturated cores of stars.  These regions
-  are grown by `no_deblend_grow` pixels.  Connected regions of pixels are allowed to hold at most one source,
-  in every pass: a new peak in it is dropped if the
-  catalog has a source there or a more significant peak was kept in it.  This limits shredding the cores
+- `no_deblend_core_grow = 3.0` (frame px), `no_deblend_blend_threshold = 2.0`: pixels the images flag
+  `PIXEL_FLAGS.no_deblend` (`JointImage`'s `flags`, ORed on the frame) are treated specially.  Regions of them which
+  also have no weight (usually the fully saturated cores of stars) are grown by `no_deblend_core_grow` pixels, and
+  each connected region is allowed to hold at most one source, in every pass: a new peak in it is dropped if the
+  catalog has a source there or a more significant peak was kept in it.  On every flagged pixel, the blend gate's
+  threshold is at least `no_deblend_blend_threshold` (`0` changes nothing).  This limits shredding the cores
   of bright stars where the PSF is poorly behaved, presumably due to a mixture of jitter, saturation, charge
-  migration, and brighter-fatter effects.  
-  Within `no_deblend_blend_grow = 1.0`  # EFS: this is a separate argument?  no_deblend_blend_grow vs. no_deblend_grow
-  is too confusing, let's talk more.
-  When no points are flagged no_deblend, this argument has no effect.
+  migration, and brighter-fatter effects.  Which pixels are flagged, and how far past a saturated star's pixels,
+  is the loader's choice (Roman's `no_deblend_flags` and `no_deblend_grow`).
+  When no pixels are flagged no_deblend, these arguments have no effect.
 - `wing_model_error = nothing` (off): the PSF's error in every source's wings, as a fraction of its model, for
   detection only: the detection variance gains each source's `(g(r) f P)²`, `g` 0 within `wing_error_r0 = 5` px of
   the source and rising linearly to `wing_model_error` at `wing_error_r1 = 10` px (beyond, constant).  The core's
@@ -134,9 +134,8 @@ Base.@kwdef struct JointLoopOptions
     detect::Bool = true
     initial_prune::Bool = true
     initial_fixed_positions::Bool = false
-    no_deblend_grow::Float64 = 3.0
+    no_deblend_core_grow::Float64 = 3.0
     no_deblend_blend_threshold::Float64 = 2.0
-    no_deblend_blend_grow::Float64 = 1.0
     wing_model_error::Union{Nothing, Float64} = nothing
     wing_error_r0::Float64 = 5.0
     wing_error_r1::Float64 = 10.0
@@ -329,9 +328,8 @@ end
     no_deblend_regions(sc, images, o) -> NamedTuple or nothing
 
 The no-deblend regions of the images' `no_deblend` masks on the scene's frame (`JointLoopOptions`' `no_deblend_*`):
-`region`, a `Dict` from frame pixel `(u, v)` to its region (the cores grown by `no_deblend_grow`, numbered from 1;
-a pixel two cores reach is the first's), and `near`, a `BitMatrix` of the pixels within `no_deblend_blend_grow` of a
-flagged pixel.  `nothing` when no image has a mask.
+`region`, a `Dict` from frame pixel `(u, v)` to its region (the cores grown by `no_deblend_core_grow`, numbered
+from 1; a pixel two cores reach is the first's), and `flagged`, a `BitMatrix` of the flagged frame pixels.  `nothing` when no image has a mask.
 """
 function no_deblend_regions(sc::JointScene, images, o::JointLoopOptions)
     any(im -> im.flags !== nothing, images) || return nothing
@@ -364,15 +362,15 @@ function no_deblend_regions(sc::JointScene, images, o::JointLoopOptions)
     for (p, c) in core; push!(get!(() -> Set{NTuple{2, Int}}(), byc, c), p); end
     region = Dict{NTuple{2, Int}, Int32}()
     for c in Int32(1):n
-        _grow_each((u, v) -> get!(region, (u, v), c), byc[c], o.no_deblend_grow, ny, nx)
+        _grow_each((u, v) -> get!(region, (u, v), c), byc[c], o.no_deblend_core_grow, ny, nx)
     end
-    near = falses(ny, nx)
-    _grow_each((u, v) -> (near[u, v] = true), fpix, o.no_deblend_blend_grow, ny, nx)
-    return (; region, near, n_cores = Int(n), n_flagged = length(fpix))
+    flagged = falses(ny, nx)
+    for p in fpix; flagged[p...] = true; end
+    return (; region, flagged, n_cores = Int(n), n_flagged = length(fpix))
 end
 
 _region_at(nd, u, v) = get(nd.region, (round(Int, u), round(Int, v)), Int32(0))
-_near_at(nd, u, v) = (a = round(Int, u); b = round(Int, v); checkbounds(Bool, nd.near, a, b) && nd.near[a, b])
+_flagged_at(nd, u, v) = (a = round(Int, u); b = round(Int, v); checkbounds(Bool, nd.flagged, a, b) && nd.flagged[a, b])
 
 "Joint detection on the pass's residuals: new (u, v) and per-band seed fluxes after the gate and dedup."
 function _detect_new(st, θh, disc, o::JointLoopOptions, pass)
@@ -399,7 +397,7 @@ function _detect_new(st, θh, disc, o::JointLoopOptions, pass)
         btd = blend_terms(jd, sc, st.work.model, st.det_iv, uv, seed); bt = Array(btd)
         # a peak no image covers is not gated (a pixel masked in every image that covers it is: blend_terms)
         nd = st.nd
-        thr_at(i) = nd === nothing || !_near_at(nd, (pk.y[i] - 0.5) / K + 0.5, (pk.x[i] - 0.5) / K + 0.5) ? thr :
+        thr_at(i) = nd === nothing || !_flagged_at(nd, (pk.y[i] - 0.5) / K + 0.5, (pk.x[i] - 0.5) / K + 0.5) ? thr :
                     max(thr, o.no_deblend_blend_threshold)
         keep = [bt[3, i] == 0 || bt[1, i] > thr_at(i) * bt[2, i] for i in axes(bt, 2)]
         n_blend = count(!, keep)

@@ -78,8 +78,10 @@ Read a Roman WFI Level 2 (calibrated rate) ASDF file and calibrate it for photom
   - `:st` is an error: Roman publishes no ST conversion, and CrowdPhot converts only with the observatory's own.
 - `apcorr`: the path of the CRDS `apcorr` reference file, the encircled energies [`calibrate_psf`](@ref) calibrates a
   PSF with for total fluxes; returned as it is.
-- `no_deblend_flags`: the [`DQ_FLAGS`](@ref) names that mark where detection should not deblend (the result's
-  `flags`' `PIXEL_FLAGS.no_deblend` bit), such as `(:SATURATED,)`; by default none.  They mask nothing.
+- `no_deblend_flags`, `no_deblend_grow = 1`: the [`DQ_FLAGS`](@ref) names that mark where detection should not
+  deblend (the result's `flags`' `PIXEL_FLAGS.no_deblend` bit), such as `(:SATURATED,)`, by default none, and how
+  far (px, a disc) the bit reaches past the pixels they mark.  They mask nothing.  Around a partly saturated star's
+  core the fragments a single PSF leaves sit about a pixel past its saturated pixels.
 - `var_poisson`: read the Poisson variance array.  With `false` it is not read, and the result's `var_poisson` is
   `nothing`, which saves reading and scaling a full array when it is not needed.
 
@@ -135,7 +137,7 @@ lacks them (a synthetic file, say).
 function load_image(fname::AbstractString; dq_flags = DEFAULT_DQ_FLAGS, bad_pixels::Bool = false, ramp_weights::Symbol = :optimal,
                  uniform_jumps::Symbol = :clip, area::Union{Nothing, AbstractString, AbstractMatrix{<:Real}, Symbol} = :wcs, scale_err::Bool = true,
                  mag_system::Symbol = :ab, abvegaoffset::Union{Nothing, AbstractString} = nothing, apcorr::Union{Nothing, AbstractString} = nothing,
-                 var_poisson::Bool = true, no_deblend_flags = ())
+                 var_poisson::Bool = true, no_deblend_flags = (), no_deblend_grow::Real = 1)
     ramp_weights in (:optimal, :uniform) || throw(ArgumentError("ramp_weights must be :optimal or :uniform, got :$ramp_weights"))
     mag_system === :st && throw(ArgumentError("Roman publishes no conversion to ST magnitudes (they need each filter's pivot wavelength), so mag_system = :st is not supported; :ab or :vega"))
     mag_system in (:ab, :vega) || throw(ArgumentError("mag_system must be :ab or :vega, got :$mag_system"))
@@ -168,7 +170,7 @@ function load_image(fname::AbstractString; dq_flags = DEFAULT_DQ_FLAGS, bad_pixe
     end
     dq = BitMatrix(parse_dq_mask(dq_raw; flags = dq_flags))
     flags = isempty(no_deblend_flags) ? nothing :
-            UInt8.(parse_dq_mask(dq_raw; flags = no_deblend_flags)) .* PIXEL_FLAGS.no_deblend
+            UInt8.(grow_mask(parse_dq_mask(dq_raw; flags = no_deblend_flags), no_deblend_grow)) .* PIXEL_FLAGS.no_deblend
     vp = var_poisson ? _plane(afr, "var_poisson", Float32) : nothing
     n_bad = nothing
     if bad_pixels

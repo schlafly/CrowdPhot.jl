@@ -84,7 +84,7 @@ end
 
 # ---- the loaders' options ----
 
-const ROMAN_LOADER_KEYS = ("dq_flags", "no_deblend_flags", "bad_pixels", "ramp_weights", "area", "scale_err", "crds_context", "mag_system", "total_fluxes")
+const ROMAN_LOADER_KEYS = ("dq_flags", "no_deblend_flags", "no_deblend_grow", "bad_pixels", "ramp_weights", "area", "scale_err", "crds_context", "mag_system", "total_fluxes")
 const WFC3IR_LOADER_KEYS = ("dq_flags", "mag_system", "reference_set", "total_fluxes")
 const GENERIC_LOADER_KEYS = ("science", "band_key", "time_key", "start_time_key", "exposure_time_key", "saturate_key", "zeropoint", "bad_pixels",
                              "errors")
@@ -118,6 +118,8 @@ function roman_loader_settings(cfg::Config)
     nd = setting(t, tn, "no_deblend_flags", Vector{String}; default = String[])
     bad = setdiff(Symbol.(nd), keys(CrowdPhot.Roman.DQ_FLAGS))
     isempty(bad) || cli_error("[images.roman].no_deblend_flags: unknown flag$(length(bad) > 1 ? "s" : "") $(join(repr.(String.(bad)), ", ")); valid: $(join(sort!(String.(collect(keys(CrowdPhot.Roman.DQ_FLAGS)))), ", "))")
+    ndg = setting(t, tn, "no_deblend_grow", Float64; default = 1.0)
+    ndg >= 0 || cli_error("[images.roman].no_deblend_grow must be nonnegative, not $ndg")
     ramp = setting(t, tn, "ramp_weights", String; default = "optimal")
     ramp in ("optimal", "uniform") || cli_error("[images.roman].ramp_weights must be \"optimal\" or \"uniform\", not $(repr(ramp))")
     area = setting(t, tn, "area", String; default = "wcs")
@@ -136,8 +138,8 @@ function roman_loader_settings(cfg::Config)
     # only when given, so that the records of runs without them are unchanged  # EFS: let's talk more about what this is
     # aiming to do.
     rec = Dict{String, Any}(string(k) => v for (k, v) in pairs(s))
-    isempty(nd) || (rec["no_deblend_flags"] = nd)
-    return merge(s, (; crds_context_requested = requested, no_deblend_flags = nd)), rec
+    isempty(nd) || (rec["no_deblend_flags"] = nd; rec["no_deblend_grow"] = ndg)
+    return merge(s, (; crds_context_requested = requested, no_deblend_flags = nd, no_deblend_grow = ndg)), rec
 end
 
 # `[images.wfc3ir]`, as the WFC3/IR loader's keywords and as recorded.  `reference_set` is recorded as the set it
@@ -318,7 +320,7 @@ load_roman_image(r, path, refs) =
                                                          area = r.area == "crds" ? refs["area"] : :wcs, r.scale_err, mag_system = Symbol(r.mag_system),
                                                          abvegaoffset = get(refs, "abvegaoffset", nothing), apcorr = get(refs, "apcorr", nothing),
                                                          var_poisson = false,       # no stage uses it
-                                                         no_deblend_flags = Tuple(Symbol.(r.no_deblend_flags))))
+                                                         no_deblend_flags = Tuple(Symbol.(r.no_deblend_flags)), r.no_deblend_grow))
 
 "The WFC3/IR image at `path`, loaded with the options `w` (`wfc3ir_loader_settings`)."
 load_wfc3ir_image(w, path) =

@@ -404,6 +404,13 @@ end
     @test parse_dq_mask(dq; flags = (:DO_NOT_USE, :SATURATED)) == Bool[0 1; 1 1]
     @test parse_dq_mask(dq; flags = (:HOT,)) == Bool[0 0; 0 0]   # flag absent everywhere
     @test parse_dq_mask(dq) isa BitMatrix
+    # grow_mask: a disc, so r = 1 adds the 4 neighbors and r = 1.5 the diagonals too; clipped at the edges
+    m = falses(5, 5); m[3, 3] = true; m[1, 5] = true
+    @test CrowdPhot.Roman.grow_mask(m, 0) == m
+    g = CrowdPhot.Roman.grow_mask(m, 1)
+    @test count(g) == 5 + 3 && g[2, 3] && g[3, 4] && !g[2, 2] && g[1, 4] && g[2, 5]
+    @test count(CrowdPhot.Roman.grow_mask(m, 1.5)) == 9 + 4 - 1      # the two discs share (2, 4)
+    @test_throws "nonnegative" CrowdPhot.Roman.grow_mask(m, -1)
 end
 
 @testset "bad_pixel_mask" begin

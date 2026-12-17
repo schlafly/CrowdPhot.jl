@@ -583,12 +583,12 @@ end
     img = JointImage(zeros(50, 50), w, psf, sky; band = :A, flags = nd)
     o = JointLoopOptions()
     r = J.no_deblend_regions(JointScene([img], frame), [img], o)
-    # frame (u, v) = image (y, x) + (5, 5): the core about (20, 20), grown by no_deblend_grow = 3; the flagged disc
-    # about (40, 35) is no core, but is within no_deblend_blend_grow = 1 px of a flagged pixel, as the core's ring is
+    # frame (u, v) = image (y, x) + (5, 5): the core about (20, 20), grown by no_deblend_core_grow = 3; the flagged
+    # disc about (40, 35) is no core, but is flagged, as the core's ring is
     @test r.n_cores == 1
     @test J._region_at(r, 20.0, 20.0) == 1 && J._region_at(r, 26.0, 20.0) == 1 && J._region_at(r, 27.0, 20.0) == 0
     @test J._region_at(r, 40.0, 35.0) == 0
-    @test J._near_at(r, 40.0, 37.0) && !J._near_at(r, 40.0, 38.0) && J._near_at(r, 26.0, 20.0) && !J._near_at(r, 27.0, 20.0)
+    @test J._flagged_at(r, 40.0, 36.0) && !J._flagged_at(r, 40.0, 37.0) && J._flagged_at(r, 25.0, 20.0) && !J._flagged_at(r, 26.0, 20.0)
     # without masks, nothing; a cutout keeps its window of the mask
     plain = JointImage(zeros(50, 50), w, psf, sky; band = :A)
     @test J.no_deblend_regions(JointScene([plain], frame), [plain], o) === nothing
