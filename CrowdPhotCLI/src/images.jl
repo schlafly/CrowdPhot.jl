@@ -133,7 +133,8 @@ function roman_loader_settings(cfg::Config)
          scale_err = setting(t, tn, "scale_err", Bool; default = true), crds_context = context, mag_system,
          total_fluxes = setting(t, tn, "total_fluxes", Bool; default = true))
     # recorded as the context resolved, so that a date and the context it names are the same options; no_deblend_flags
-    # only when given, so that the records of runs without them are unchanged
+    # only when given, so that the records of runs without them are unchanged  # EFS: let's talk more about what this is
+    # aiming to do.
     rec = Dict{String, Any}(string(k) => v for (k, v) in pairs(s))
     isempty(nd) || (rec["no_deblend_flags"] = nd)
     return merge(s, (; crds_context_requested = requested, no_deblend_flags = nd)), rec

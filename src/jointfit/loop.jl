@@ -34,15 +34,16 @@
   masked in every image (a saturated core) is judged with those images weighted equally, against
   the model rendered there, so that a fitted star's core admits no fragments of it; gated peaks
   are not logged as discarded.  Helps prevent spurious detections in the wings of bright stars.
-- `no_deblend_grow = 3.0` (frame px): where the images carry `no_deblend` masks (`JointImage`), ORed on the frame.
-  A no-deblend core is a connected area of frame pixels both flagged and masked (`masked_cores`: a saturated star's
-  core); grown by `no_deblend_grow`, it holds at most one source, in every pass: a new peak in it is dropped if the
-  catalog has a source there or a more significant peak was kept in it.  The ring around a saturated core saturated
-  later in the ramp and carries values from few reads, and the next pixels out are brighter than one PSF predicts for
-  so bright a star: their residuals otherwise become fragments of the star.  Within `no_deblend_blend_grow = 1.0`
-  frame px of any flagged pixel (a partly saturated core, whose pixels near full well a single PSF fits less well),
-  the blend gate's threshold is at least `no_deblend_blend_threshold = 2.0` (`0` changes nothing).  Without masks,
-  nothing changes
+- `no_deblend_grow = 3.0` (frame px): Regions of images which are flagged no_deblend and which
+  also have no weight are treated specially; these are usually fully saturated cores of stars.  These regions
+  are grown by `no_deblend_grow` pixels.  Connected regions of pixels are allowed to hold at most one source,
+  in every pass: a new peak in it is dropped if the
+  catalog has a source there or a more significant peak was kept in it.  This limits shredding the cores
+  of bright stars where the PSF is poorly behaved, presumably due to a mixture of jitter, saturation, charge
+  migration, and brighter-fatter effects.  
+  Within `no_deblend_blend_grow = 1.0`  # EFS: this is a separate argument?  no_deblend_blend_grow vs. no_deblend_grow
+  is too confusing, let's talk more.
+  When no points are flagged no_deblend, this argument has no effect.
 - `wing_model_error = nothing` (off): the PSF's error in every source's wings, as a fraction of its model, for
   detection only: the detection variance gains each source's `(g(r) f P)²`, `g` 0 within `wing_error_r0 = 5` px of
   the source and rising linearly to `wing_model_error` at `wing_error_r1 = 10` px (beyond, constant).  The core's
@@ -257,7 +258,7 @@ function _backgrounds!(st, θ, pass, o::JointLoopOptions)
         copyto!(st.bkg, reduce(vcat, vec.(bk))); copyto!(st.rms, reduce(vcat, vec.(rm)))
     end
     # the wings' model error, for detection only: each source's (g(r) f P)², 0 in its core
-    wv = nothing
+    wv = nothing  # EFS: walk me through this loop, I was hoping I would be able to follow the Julia (I haven't coded in it before), but I am not really able to do that.
     if o.wing_model_error !== nothing && size(θ, 2) > 0
         wv = similar(model); fill!(wv, zero(T))
         fp = footprint(sc, θ, st.rt)
@@ -414,8 +415,8 @@ function _detect_new(st, θh, disc, o::JointLoopOptions, pass)
         pk = map(x -> x[keep], pk)
         gate_flux === nothing || (gate_flux = gate_flux[:, keep])
     end
-    # in every pass, one source per no-deblend region: none if the catalog has one there, else the most significant
-    # peak (find_peaks' order)
+    # in every pass, one source per no-deblend region: one if the catalog has one there, else the most significant
+    # peak in the region
     if st.nd !== nothing && !isempty(st.nd.region) && !isempty(pk.y)
         held = Set{Int32}(_region_at(st.nd, θh[1, s], θh[2, s]) for s in axes(θh, 2))
         keep = trues(length(pk.y))

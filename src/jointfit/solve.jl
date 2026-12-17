@@ -17,8 +17,7 @@ Fitter settings, mirroring the single-image simultaneous fitter's keywords.
   Wall time on a full 8-band WFI detector with PSF refinement (Metal): 0.25 is 10% slower than 0.5.
 - `linearizations = 1`: Gauss-Newton linearizations per pass
 - `first_linearizations = 3`: at least this many in the multipass loop's first pass, whose sources all start from
-  their detection's seeds: one step left the brightest stars' fluxes far from converged (an 11.7 mag saturated star
-  in an LMC F213 image 40% low), and the residual of their wings became fragments in the next pass's detection
+  their detection's seeds.  This helps bright stars end up well centered early, which may otherwise fragment.
 - `cg_iterations = 10`: CG iterations per solve (fixed; no early stop)
 - `max_trials = 8`, `damping_init = 1e-3`, `damping_up = 10`, `damping_down = 10`, `damping_min = 1e-12`,
   `damping_max = 1e12`: damping schedule
